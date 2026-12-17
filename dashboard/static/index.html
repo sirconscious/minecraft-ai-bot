@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>AIBot dashboard</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    --bg: #14161a; --panel: #1d2026; --line: #2c3038; --text: #e6e8eb; --muted: #8b929c;
+    --grass: #5d9b3a; --path: #ffd166; --explored: #4cc9f0; --goal: #ef476f; --start: #06d6a0;
+    --ga: #f78c6b; --sa: #b892ff; --greedy: #8b929c;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { display: flex; gap: 24px; align-items: baseline; padding: 14px 22px;
+           border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  header h1 { font-size: 18px; margin: 0; letter-spacing: .3px; }
+  header h1 span { color: var(--grass); }
+  .kv { color: var(--muted); } .kv b { color: var(--text); font-weight: 600; }
+  main { display: grid; grid-template-columns: repeat(12, 1fr); gap: 14px; padding: 14px 22px 30px; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px;
+            min-width: 0; }
+  section h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted);
+               margin: 0 0 10px; font-weight: 600; display: flex; justify-content: space-between; gap: 8px; }
+  section h2 small { text-transform: none; letter-spacing: 0; font-weight: 400; }
+  .s-tree { grid-column: span 5; } .s-map { grid-column: span 7; }
+  .s-cmp { grid-column: span 7; } .s-ga { grid-column: span 5; }
+  .s-rules { grid-column: span 5; } .s-log { grid-column: span 7; }
+  @media (max-width: 1100px) { section { grid-column: span 12 !important; } }
+  canvas { width: 100%; background: #101215; border-radius: 6px; display: block; }
+  /* goal tree */
+  .tree, .tree ul { list-style: none; margin: 0; padding-left: 18px; }
+  .tree { padding-left: 0; max-height: 360px; overflow: auto; }
+  .tree li { position: relative; padding: 2px 0; }
+  .tree ul li::before { content: ""; position: absolute; left: -12px; top: 0; bottom: 50%;
+                        border-left: 1px solid var(--line); border-bottom: 1px solid var(--line); width: 10px; }
+  .node { display: inline-flex; gap: 6px; align-items: center; padding: 2px 8px; border-radius: 6px;
+          background: #262a31; border: 1px solid var(--line); cursor: default; }
+  .node .how { font-size: 11px; color: var(--muted); }
+  .node.have { border-color: #2f5d3a; } .node.have .how { color: #6fcf97; }
+  .node.doing { border-color: var(--path); box-shadow: 0 0 0 1px var(--path) inset; }
+  .node.done { background: #1f3326; border-color: #3c7a4c; }
+  .node.failed { background: #3a1f24; border-color: var(--goal); }
+  .plan { margin: 10px 0 0; padding-left: 20px; color: var(--muted); max-height: 160px; overflow: auto; }
+  .plan li.doing { color: var(--path); } .plan li.done { color: #6fcf97; } .plan li.failed { color: var(--goal); }
+  /* tables */
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { text-align: right; padding: 4px 6px; border-bottom: 1px solid var(--line); }
+  th:first-child, td:first-child { text-align: left; }
+  th { color: var(--muted); font-weight: 500; font-size: 12px; }
+  .mini { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; }
+  .mini figure { margin: 0; } .mini figcaption { font-size: 12px; color: var(--muted); text-align: center; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+  .chip { padding: 2px 8px; border-radius: 99px; background: #262a31; border: 1px solid var(--line); font-size: 12px; }
+  .chip.act { background: #3a2a14; border-color: var(--path); color: var(--path); }
+  .trace { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted);
+           white-space: pre-wrap; margin: 0; }
+  .log { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; height: 220px; overflow: auto;
+         white-space: pre-wrap; color: #c3c8cf; margin: 0; }
+  .legend { display: flex; gap: 12px; font-size: 12px; color: var(--muted); margin-top: 6px; flex-wrap: wrap; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+  .empty { color: var(--muted); font-style: italic; }
+</style>
+</head>
+<body>
+<header>
+  <h1><span>■</span> AIBot · search, logic &amp; metaheuristics</h1>
+  <div class="kv">status <b id="status">…</b></div>
+  <div class="kv">position <b id="pos">–</b></div>
+  <div class="kv">goal <b id="goal">–</b></div>
+  <div class="kv">inventory <b id="inv">–</b></div>
+  <form id="cmdForm" style="margin-left:auto;display:flex;gap:6px">
+    <input id="cmd" placeholder="goal wooden_pickaxe · goto x y z · compare astar bfs greedy · tour · stop"
+           style="width:420px;background:#101215;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:6px 10px">
+    <button style="background:var(--grass);color:#fff;border:0;border-radius:6px;padding:6px 12px;cursor:pointer">Send</button>
+  </form>
+</header>
+<main>
+  <section class="s-tree">
+    <h2>Goal tree <small>backward chaining</small></h2>
+    <div id="tree" class="empty">Say <code>goal wooden_pickaxe</code> in chat.</div>
+    <ol id="plan" class="plan"></ol>
+  </section>
+
+  <section class="s-map">
+    <h2>Path search <small id="searchStats"></small></h2>
+    <canvas id="map" width="900" height="560"></canvas>
+    <div class="legend">
+      <span><i style="background:var(--explored)"></i>explored nodes</span>
+      <span><i style="background:var(--path)"></i>path</span>
+      <span><i style="background:#c77d3a"></i>block to dig</span>
+      <span><i style="background:var(--start)"></i>start</span>
+      <span><i style="background:var(--goal)"></i>goal</span>
+      <span><i style="background:#2b6cb0"></i>water</span>
+    </div>
+  </section>
+
+  <section class="s-cmp">
+    <h2>Compare A* · BFS · Greedy <small>same map, same start &amp; goal</small></h2>
+    <table id="cmpTable"><tr><td class="empty">Say <code>compare astar bfs greedy</code>.</td></tr></table>
+    <div class="mini" id="mini"></div>
+  </section>
+
+  <section class="s-ga">
+    <h2>Resource tour <small>GA vs simulated annealing vs greedy</small></h2>
+    <canvas id="curve" width="600" height="230"></canvas>
+    <div class="legend">
+      <span><i style="background:var(--ga)"></i>GA best</span>
+      <span><i style="background:#7a4a3a"></i>GA average</span>
+      <span><i style="background:var(--sa)"></i>SA best</span>
+      <span><i style="background:var(--greedy)"></i>greedy</span>
+    </div>
+    <table id="tourTable" style="margin-top:8px"></table>
+    <canvas id="tour" width="600" height="300" style="margin-top:8px"></canvas>
+  </section>
+
+  <section class="s-rules">
+    <h2>Reactive rules <small>forward chaining</small></h2>
+    <div class="chips" id="facts"></div>
+    <pre class="trace" id="trace"></pre>
+  </section>
+
+  <section class="s-log">
+    <h2>Log</h2>
+    <pre class="log" id="log"></pre>
+  </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+let lastSearchKey = null, animStart = 0, lastLogLen = 0;
+
+function treeHTML(n, statusOf) {
+  const st = statusOf[n.id] || n.status;
+  const cls = n.how === 'have' ? 'have' : st;
+  const how = { have: '✓ have', craft: 'craft', gather: 'gather', unknown: '?? no rule' }[n.how];
+  const title = n.rule ? ` title="${n.rule}"` : '';
+  let h = `<li><span class="node ${cls}"${title}><b>${n.item}</b> ×${n.qty} <span class="how">${how}</span></span>`;
+  if (n.children && n.children.length) h += '<ul>' + n.children.map(c => treeHTML(c, statusOf)).join('') + '</ul>';
+  return h + '</li>';
+}
+
+function renderTree(s) {
+  if (!s.tree) return;
+  const statusOf = {};
+  (s.plan || []).forEach(p => { [p.node, ...(p.merged_nodes || [])].forEach(id => statusOf[id] = p.status); });
+  $('tree').className = '';
+  $('tree').innerHTML = '<ul class="tree">' + treeHTML(s.tree, statusOf) + '</ul>';
+  $('plan').innerHTML = (s.plan || []).map(p =>
+    `<li class="${p.status}">${p.action} ${p.item} ${p.action === 'gather' ? '×' + p.count : '×' + p.batches + ' batch'}` +
+    `${p.station ? ' @ ' + p.station : ''}${p.note ? ' — ' + p.note : ''}</li>`).join('');
+}
+
+function terrainColor(ch) {
+  if (ch === 'w') return '#2b6cb0';
+  if (ch === '.') return '#0d0f12';
+  const v = +ch; const l = 18 + v * 5;
+  return `hsl(100, 30%, ${l}%)`;
+}
+
+function drawSearch(cv, sr, progress = 1, thin = false) {
+  const ctx = cv.getContext('2d');
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  if (!sr) return;
+  const b = sr.box, cell = Math.min(cv.width / b.sx, cv.height / b.sz);
+  const offx = (cv.width - cell * b.sx) / 2, offy = (cv.height - cell * b.sz) / 2;
+  const X = x => offx + (x - b.ox) * cell, Z = z => offy + (z - b.oz) * cell;
+  sr.terrain.forEach((row, z) => { for (let x = 0; x < row.length; x++) {
+    ctx.fillStyle = terrainColor(row[x]); ctx.fillRect(offx + x * cell, offy + z * cell, cell + .5, cell + .5); } });
+  const n = Math.floor(sr.explored.length * progress);
+  ctx.fillStyle = 'rgba(76,201,240,0.45)';
+  for (let i = 0; i < n; i++) { const [x, z] = sr.explored[i]; ctx.fillRect(X(x) + cell * .1, Z(z) + cell * .1, cell * .8, cell * .8); }
+  if (progress >= 1 && sr.path.length) {
+    ctx.strokeStyle = '#ffd166'; ctx.lineWidth = thin ? 1.5 : Math.max(2, cell * .35); ctx.lineJoin = 'round';
+    ctx.beginPath(); sr.path.forEach(([x, y, z], i) => { const px = X(x) + cell / 2, pz = Z(z) + cell / 2; i ? ctx.lineTo(px, pz) : ctx.moveTo(px, pz); });
+    ctx.stroke();
+    sr.path.forEach(([x, y, z, d]) => { if (d) { ctx.fillStyle = '#c77d3a'; ctx.fillRect(X(x) + cell * .25, Z(z) + cell * .25, cell * .5, cell * .5); } });
+  }
+  const dot = (p, c) => { ctx.fillStyle = c; ctx.beginPath(); ctx.arc(X(p[0]) + cell / 2, Z(p[2]) + cell / 2, Math.max(3, cell * .6), 0, 7); ctx.fill(); };
+  dot(sr.start, '#06d6a0'); dot(sr.goal, '#ef476f');
+}
+
+function animateSearch(sr) {
+  const key = sr ? sr.algo + sr.start + sr.goal + sr.expanded + sr.time_ms : null;
+  if (key !== lastSearchKey) { lastSearchKey = key; animStart = performance.now(); }
+  const p = Math.min(1, (performance.now() - animStart) / 1800);
+  drawSearch($('map'), sr, p);
+  if (sr) $('searchStats').textContent =
+    `${sr.algo.toUpperCase()} · expanded ${sr.expanded} · path ${sr.path_len} moves · cost ${sr.cost} · ${sr.time_ms} ms` + (sr.found ? '' : ' · NOT FOUND');
+}
+
+function renderCompare(list) {
+  if (!list || !list.length) return;
+  $('cmpTable').innerHTML = '<tr><th>algorithm</th><th>found</th><th>nodes expanded</th><th>path (moves)</th><th>cost</th><th>time (ms)</th></tr>' +
+    list.map(r => `<tr><td>${r.algo}</td><td>${r.found ? 'yes' : 'no'}</td><td>${r.expanded}</td><td>${r.path_len}</td><td>${r.cost}</td><td>${r.time_ms}</td></tr>`).join('');
+  const mini = $('mini');
+  if (mini.children.length !== list.length) mini.innerHTML = list.map((r, i) => `<figure><canvas id="mini${i}" width="300" height="220"></canvas><figcaption></figcaption></figure>`).join('');
+  list.forEach((r, i) => { drawSearch($('mini' + i), r, 1, true); mini.children[i].querySelector('figcaption').textContent = `${r.algo} · ${r.expanded} nodes`; });
+}
+
+function drawCurve(t) {
+  const cv = $('curve'), ctx = cv.getContext('2d');
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  if (!t) return;
+  const ga = t.ga_curve || [], sa = t.sa_curve || [], gr = t.results.greedy ? t.results.greedy.length : null;
+  const vals = [...ga.map(g => g.best), ...ga.map(g => g.avg), ...sa.map(s => s.best)]; if (gr) vals.push(gr);
+  if (!vals.length) return;
+  const lo = Math.min(...vals) * 0.95, hi = Math.max(...vals) * 1.02;
+  const P = 34, W = cv.width - P - 10, H = cv.height - 30;
+  const Y = v => 10 + H - (v - lo) / (hi - lo) * H;
+  ctx.strokeStyle = '#2c3038'; ctx.fillStyle = '#8b929c'; ctx.font = '11px sans-serif';
+  for (let i = 0; i <= 4; i++) { const v = lo + (hi - lo) * i / 4; ctx.beginPath(); ctx.moveTo(P, Y(v)); ctx.lineTo(P + W, Y(v)); ctx.stroke(); ctx.fillText(v.toFixed(0), 2, Y(v) + 4); }
+  ctx.fillText('generation / iteration →', P + W - 130, cv.height - 4);
+  const line = (arr, key, color, w = 2) => { if (!arr.length) return; ctx.strokeStyle = color; ctx.lineWidth = w; ctx.beginPath();
+    arr.forEach((g, i) => { const x = P + i / Math.max(1, arr.length - 1) * W; i ? ctx.lineTo(x, Y(g[key])) : ctx.moveTo(x, Y(g[key])); }); ctx.stroke(); };
+  line(ga, 'avg', '#7a4a3a', 1.5); line(sa, 'best', '#b892ff'); line(ga, 'best', '#f78c6b', 2.5);
+  if (gr) { ctx.setLineDash([5, 4]); ctx.strokeStyle = '#8b929c'; ctx.beginPath(); ctx.moveTo(P, Y(gr)); ctx.lineTo(P + W, Y(gr)); ctx.stroke(); ctx.setLineDash([]); }
+}
+
+function drawTour(t) {
+  const cv = $('tour'), ctx = cv.getContext('2d');
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  if (!t) return;
+  const pts = [t.start, ...t.points];
+  const xs = pts.map(p => p[0]), zs = pts.map(p => p[2]);
+  const minx = Math.min(...xs) - 2, maxx = Math.max(...xs) + 2, minz = Math.min(...zs) - 2, maxz = Math.max(...zs) + 2;
+  const s = Math.min(cv.width / (maxx - minx), cv.height / (maxz - minz));
+  const X = x => (x - minx) * s + (cv.width - (maxx - minx) * s) / 2, Z = z => (z - minz) * s + (cv.height - (maxz - minz) * s) / 2;
+  const route = (m, color, w, dash) => { const r = t.results[m]; if (!r) return; ctx.strokeStyle = color; ctx.lineWidth = w; ctx.setLineDash(dash);
+    ctx.beginPath(); ctx.moveTo(X(t.start[0]), Z(t.start[2])); r.order.forEach(i => ctx.lineTo(X(t.points[i][0]), Z(t.points[i][2]))); ctx.stroke(); ctx.setLineDash([]); };
+  route('greedy', '#8b929c', 1.5, [5, 4]); route('ga', '#f78c6b', 2.5, []);
+  t.points.forEach((p, i) => { ctx.fillStyle = '#8d6e3f'; ctx.fillRect(X(p[0]) - 5, Z(p[2]) - 5, 10, 10);
+    const r = t.results.ga; if (r) { ctx.fillStyle = '#fff'; ctx.font = '10px sans-serif'; ctx.fillText(r.order.indexOf(i) + 1, X(p[0]) + 7, Z(p[2]) - 6); } });
+  ctx.fillStyle = '#06d6a0'; ctx.beginPath(); ctx.arc(X(t.start[0]), Z(t.start[2]), 6, 0, 7); ctx.fill();
+}
+
+function renderTour(t) {
+  if (!t) return;
+  const g = t.results.greedy ? t.results.greedy.length : null;
+  $('tourTable').innerHTML = '<tr><th>method</th><th>tour length</th><th>vs greedy</th><th>time (ms)</th></tr>' +
+    ['greedy', 'ga', 'sa', 'exact'].filter(m => t.results[m]).map(m => { const r = t.results[m];
+      const gain = g ? ((1 - r.length / g) * 100).toFixed(1) + ' %' : '';
+      return `<tr><td>${{ greedy: 'greedy (nearest)', ga: 'genetic algorithm', sa: 'simulated annealing', exact: 'exact (brute force)' }[m]}</td><td>${r.length}</td><td>${gain}</td><td>${r.time_ms}</td></tr>`; }).join('');
+  drawCurve(t); drawTour(t);
+}
+
+function renderRules(r) {
+  const acts = new Set((r.facts || []).filter(f => f.startsWith('action:')));
+  $('facts').innerHTML = (r.facts || []).sort().map(f => `<span class="chip ${acts.has(f) ? 'act' : ''}">${f}</span>`).join('') || '<span class="empty">no facts</span>';
+  $('trace').textContent = (r.trace || []).join('\n') + (r.action ? `\n\n⇒ chosen action: ${r.action}` : '');
+}
+
+let state = null;
+async function poll() {
+  try {
+    state = await (await fetch('/api/state')).json();
+    $('status').textContent = state.status;
+    $('pos').textContent = state.pos ? state.pos.join(' ') : '–';
+    $('goal').textContent = state.goal || '–';
+    const inv = Object.entries(state.inventory || {}).map(([k, v]) => `${k}×${v}`).join(', ');
+    $('inv').textContent = inv || 'empty';
+    renderTree(state); renderCompare(state.compare); renderTour(state.tour); renderRules(state.reactive);
+    const log = $('log'); if (state.log.length !== lastLogLen || log.textContent !== state.log.join('\n')) {
+      log.textContent = state.log.join('\n'); log.scrollTop = log.scrollHeight; lastLogLen = state.log.length; }
+  } catch (e) { $('status').textContent = 'dashboard offline'; }
+}
+function frame() { if (state) animateSearch(state.search); requestAnimationFrame(frame); }
+$('cmdForm').onsubmit = async e => { e.preventDefault(); const text = $('cmd').value.trim(); if (!text) return;
+  await fetch('/api/command', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
+  $('cmd').value = ''; poll(); };
+poll(); setInterval(poll, 1000); requestAnimationFrame(frame);
+</script>
+</body>
+</html>
